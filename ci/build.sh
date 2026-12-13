@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+printf 'NO01_GITHUB_SCOPED_WRITER=yes\n'
 printf 'NO01_ATTACKER_CONTROLLED_SCRIPT=yes\n'
 printf 'NO01_REF_PROTECTED=%s\n' "${CI_COMMIT_REF_PROTECTED:-unset}"
 test "$CI_COMMIT_REF_PROTECTED" = true
