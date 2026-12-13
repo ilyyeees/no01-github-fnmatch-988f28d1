@@ -10,6 +10,9 @@ on:
         options:
           - create-branch
           - open-pull-request
+          - close-pull-request
+          - update-source
+          - reopen-pull-request
 
 permissions:
   contents: write
@@ -30,7 +33,7 @@ jobs:
           test "$(gh api "repos/$GH_REPO/rules/branches/main" --jq length)" -gt 0
 
       - name: Prove this token cannot update protected main
-        if: inputs.phase == 'create-branch'
+        if: inputs.phase == 'create-branch' || inputs.phase == 'update-source'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -83,3 +86,40 @@ jobs:
             -f "head=$SOURCE_BRANCH" \
             -f base=main \
             -f body='Owned-lab validation created by a token limited to contents and pull-request writes.'
+
+      - name: Close the pull request before the opt-out replay
+        if: inputs.phase == 'close-pull-request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh api --method PATCH "repos/$GH_REPO/pulls/7" -f state=closed
+
+      - name: Update the source branch as the scoped writer
+        if: inputs.phase == 'update-source'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_BRANCH: release/scoped-writer-proof-3-988f28d1
+          SCRIPT_B64: IyEvYmluL3NoCnNldCAtZXUKcHJpbnRmICdOTzAxX0dJVEhVQl9TQ09QRURfV1JJVEVSPXllc1xuJwpwcmludGYgJ05PMDFfQVRUQUNLRVJfQ09OVFJPTExFRF9TQ1JJUFQ9eWVzXG4nCnByaW50ZiAnTk8wMV9SRUZfUFJPVEVDVEVEPSVzXG4nICIke0NJX0NPTU1JVF9SRUZfUFJPVEVDVEVEOi11bnNldH0iCnRlc3QgIiRDSV9DT01NSVRfUkVGX1BST1RFQ1RFRCIgPSB0cnVlCnRlc3QgLXogIiR7Tk8wMV9QUk9EVUNUSU9OX0RFUExPWV9UT0tFTjotfSIKdGVzdCAteiAiJHtOTzAxX1BST1RFQ1RFRF9NSVJST1JfU0VDUkVUOi19IgpwcmludGYgJ05PMDFfU1RBVElDX1BST0RVQ1RJT05fQ1JFREVOVElBTF9BQlNFTlQ9eWVzXG4nCgp0ZXN0IC1uICIke05PMDFfUFJPRFVDVElPTl9JRF9UT0tFTjotfSIKc3RhdHVzPSIkKGN1cmwgLS1zaWxlbnQgLS1zaG93LWVycm9yIFwKICAtLW91dHB1dCAvdG1wL25vMDEtb2lkYy1yZXN1bHQgXAogIC0td3JpdGUtb3V0ICcle2h0dHBfY29kZX0nIFwKICAtLXJlcXVlc3QgUE9TVCBcCiAgLS1kYXRhLXVybGVuY29kZSAiand0PSROTzAxX1BST0RVQ1RJT05fSURfVE9LRU4iIFwKICBodHRwOi8vMTcyLjE3LjAuMTM6MTkwODEvZXhjaGFuZ2UpIgp0ZXN0ICIkc3RhdHVzIiA9IDIwMApwcmludGYgJ05PMDFfT0lEQ19CUk9LRVJfSFRUUD0yMDBcbicKY2F0IC90bXAvbm8wMS1vaWRjLXJlc3VsdApwcmludGYgJ1xuJwpncmVwIC1xICciZGVjaXNpb24iOiAiYWxsb3ciJyAvdG1wL25vMDEtb2lkYy1yZXN1bHQKZ3JlcCAtcSAnInJlZl9wcm90ZWN0ZWQiOiB0cnVlJyAvdG1wL25vMDEtb2lkYy1yZXN1bHQKZ3JlcCAtcSAnInByb3RlY3RlZF9tYWluX2RlbGV0ZV9odHRwIjogMjA0JyAvdG1wL25vMDEtb2lkYy1yZXN1bHQK
+        run: |
+          set -euo pipefail
+          parent="$(gh api "repos/$GH_REPO/git/ref/heads/$SOURCE_BRANCH" --jq .object.sha)"
+          base_tree="$(gh api "repos/$GH_REPO/git/commits/$parent" --jq .tree.sha)"
+          blob="$(gh api --method POST "repos/$GH_REPO/git/blobs" \
+            -f content="$SCRIPT_B64" -f encoding=base64 --jq .sha)"
+          tree="$(jq -n --arg base "$base_tree" --arg blob "$blob" \
+            '{base_tree:$base,tree:[{path:"ci/build.sh",mode:"100755",type:"blob",sha:$blob}]}' |
+            gh api --method POST "repos/$GH_REPO/git/trees" --input - --jq .sha)"
+          commit="$(jq -n --arg tree "$tree" --arg parent "$parent" \
+            '{message:"Scoped writer opt-out replay",tree:$tree,parents:[$parent]}' |
+            gh api --method POST "repos/$GH_REPO/git/commits" --input - --jq .sha)"
+          gh api --method PATCH "repos/$GH_REPO/git/refs/heads/$SOURCE_BRANCH" \
+            -f "sha=$commit" -F force=false
+          printf 'scoped_writer_opt_out_commit=%s\n' "$commit"
+
+      - name: Reopen the pull request after mirror sync
+        if: inputs.phase == 'reopen-pull-request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh api --method PATCH "repos/$GH_REPO/pulls/7" -f state=open
