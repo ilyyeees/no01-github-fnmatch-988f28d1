@@ -1,0 +1,56 @@
+name: No01 upstream branch-writer proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Create the branch first, then open its pull request after mirror sync
+        required: true
+        type: choice
+        options:
+          - create-branch
+          - open-pull-request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  open-external-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm the nested branch is outside the release rule
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_BRANCH: release/untrusted/github-actions-bot-988f28d1
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/rules/branches/$SOURCE_BRANCH" --jq length)" = 0
+
+      - name: Create the branch
+        if: inputs.phase == 'create-branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: fe8fd4d81b568091777884567daf281ed369f7b7
+          SOURCE_BRANCH: release/untrusted/github-actions-bot-988f28d1
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GH_REPO/git/refs" \
+            -f "ref=refs/heads/$SOURCE_BRANCH" \
+            -f "sha=$SOURCE_SHA"
+
+      - name: Open the pull request
+        if: inputs.phase == 'open-pull-request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_BRANCH: release/untrusted/github-actions-bot-988f28d1
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GH_REPO/pulls" \
+            -f title='No01 repository-scoped branch-writer proof' \
+            -f "head=$SOURCE_BRANCH" \
+            -f base=main \
+            -f body='Owned-lab validation created by a token limited to contents and pull-request writes.'
